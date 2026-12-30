@@ -55,4 +55,6 @@ To assemble, press the inserts into the base. Slide the XIAO in at an angle with
 
 `bash case/cad/run_all.sh` rebuilds the parts, checks the fit and renders the pictures. It expects FreeCAD 26.3 in its default Windows folder; set `FREECAD_PYTHON` for another location. It also needs `XIAO-ESP32S3 v2.step` from [Seeed's 3D model download](https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32S3/res/seeed-studio-xiao-esp32s3-3d_model.zip), saved as `case/reference/XIAO-ESP32S3_v2.step`. The S3 and C6 boards share the same outline.
 
-The board model in the assembly files is Seeed's.
+## License
+
+MIT, except the XIAO board model in the assembly files, which is Seeed's.
