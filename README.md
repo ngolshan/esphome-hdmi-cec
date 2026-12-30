@@ -15,6 +15,8 @@ All CEC traffic on the cable is written to the ESPHome log.
 
 Used with a Samsung S95C, on its ARC cable. Other TVs may respond differently.
 
+To make a Bazzite PC and the TV turn each other on and off, see [bazzite-hdmi-cec](https://github.com/ngolshan/bazzite-hdmi-cec).
+
 ## Parts
 
 - Seeed XIAO ESP32-C6
