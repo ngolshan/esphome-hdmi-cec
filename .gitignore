@@ -1,0 +1,7 @@
+secrets.yaml
+.esphome/
+__pycache__/
+*.FCBak
+case/cad/_cache/
+case/renders/
+case/reference/

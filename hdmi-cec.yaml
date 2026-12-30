@@ -1,0 +1,227 @@
+---
+# HDMI-CEC controller, inline on the TV's ARC cable.
+# Seeed XIAO ESP32-C6. HDMI hole 13 (CEC) -> D10, HDMI hole 17 (ground) -> GND.
+# HDMI hole 18 (5 V) stays unconnected. Power comes from USB-C.
+#
+# Needs ESPHome 2026.12.0 or newer (the built-in hdmi_cec component).
+# Entities: TV power switch, one button per TV HDMI input, the TV's current
+# source, and the Home Assistant action "send" for any CEC message.
+# All CEC traffic on the cable is written to the log at DEBUG level.
+
+substitutions:
+  name: "hdmi-cec"
+  friendly_name: "HDMI CEC"
+  # This device's own CEC address. Must be free on the bus: 0x0 is the TV, 0x5
+  # the audio system, 0x4 / 0x8 / 0xB are the three playback addresses (an
+  # Apple TV or console normally takes 0x4, then 0x8). Not 0xF: this component
+  # would then refuse every other device's broadcasts.
+  cec_address: "0xB"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  comment: "HDMI-CEC controller on the TV's ARC cable"
+  min_version: "2026.12.0"
+  on_boot:
+    priority: -100
+    then:
+      - delay: 10s
+      - script.execute: ask_tv_power
+      - hdmi_cec.send:
+          destination: 0xF
+          data: [0x85]  # Request Active Source
+
+esp32:
+  board: seeed_xiao_esp32c6
+  variant: esp32c6
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret hdmi_cec__encryption_key
+  actions:
+    # Any CEC message, e.g. destination 0, data [0x04]. The opcode comes first.
+    - action: send
+      variables:
+        destination: int
+        data: int[]
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return destination;
+            data: !lambda return std::vector<uint8_t>(data.begin(), data.end());
+
+ota:
+  - platform: esphome
+    # Authenticates with the api encryption key.
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "HDMI CEC Fallback"
+
+captive_portal:
+
+hdmi_cec:
+  id: cec
+  pin: GPIO18  # D10
+  address: ${cec_address}
+  osd_name: "ESPHome CEC"
+  # No physical_address: this board shares the audio system's HDMI port, and
+  # claiming the same port could confuse the TV's ARC handling.
+  promiscuous_mode: true  # also see the traffic between the TV and the audio system
+  on_message:
+    # Someone asks this device for its power status: on.
+    - opcode: 0x8F
+      destination: ${cec_address}
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return source;
+            data: [0x90, 0x00]
+    # TV reports its power status: 0 on, 1 standby, 2 turning on, 3 turning off.
+    # 2 is ignored: this TV (Samsung S95C) also says it while in standby.
+    - opcode: 0x90
+      source: 0x0
+      then:
+        - lambda: |-
+            if (data.size() >= 2 && data[1] != 0x02)
+              id(tv_power).publish_state(data[1] == 0x00);
+    # TV announces that it is going to standby.
+    - opcode: 0x36
+      source: 0x0
+      destination: 0xF
+      then:
+        - lambda: id(tv_power).publish_state(false);
+    # Which source is showing: Active Source, Routing Change, Set Stream Path.
+    # The physical address is 0x1000 for HDMI 1, 0x2000 for HDMI 2, and so on.
+    - opcode: 0x82
+      then:
+        - lambda: |-
+            if (data.size() >= 3)
+              id(show_source).execute(data[1] << 8 | data[2]);
+    - opcode: 0x80
+      source: 0x0
+      then:
+        - lambda: |-
+            if (data.size() >= 5)
+              id(show_source).execute(data[3] << 8 | data[4]);
+    - opcode: 0x86
+      source: 0x0
+      then:
+        - lambda: |-
+            if (data.size() >= 3)
+              id(show_source).execute(data[1] << 8 | data[2]);
+
+script:
+  # Wake the TV and tell it that the device on this HDMI port is now the source,
+  # the same two messages a player sends when it starts playing.
+  - id: select_input
+    mode: restart
+    parameters:
+      port: int
+    then:
+      - lambda: |-
+          id(cec).send(0x0, {0x04});
+          id(cec).send(0xF, {0x82, static_cast<uint8_t>(port << 4), 0x00});
+          // The TV obeys this but does not announce it, so record the change here.
+          id(show_source).execute(port << 12);
+      - delay: 5s
+      - script.execute: ask_tv_power
+  - id: show_source
+    parameters:
+      address: int
+    then:
+      - lambda: |-
+          const int port = (address >> 12) & 0xF;
+          id(tv_source).publish_state(port == 0 ? std::string("TV") : "HDMI " + std::to_string(port));
+  - id: ask_tv_power
+    then:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x8F]  # Give Device Power Status
+
+interval:
+  # Catches changes that were not announced on the bus.
+  - interval: 60s
+    startup_delay: 60s
+    then:
+      - script.execute: ask_tv_power
+
+switch:
+  - platform: template
+    id: tv_power
+    name: "TV Power"
+    icon: mdi:television
+    restore_mode: DISABLED
+    # The state comes only from what the TV reports, a few seconds after a press.
+    turn_on_action:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x04]  # Image View On
+      - delay: 5s
+      - script.execute: ask_tv_power
+    turn_off_action:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: [0x36]  # Standby, for the TV only
+      - delay: 5s
+      - script.execute: ask_tv_power
+  # Antenna selection on the XIAO C6: GPIO3 low powers the RF switch, GPIO14 low
+  # selects the ceramic antenna. For a u.FL antenna make GPIO14 ALWAYS_ON.
+  - platform: gpio
+    pin: GPIO3
+    id: rf_switch_power
+    internal: true
+    setup_priority: 1000
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    pin: GPIO14
+    id: rf_switch_external
+    internal: true
+    setup_priority: 1000
+    restore_mode: ALWAYS_OFF
+
+button:
+  - platform: template
+    name: "TV HDMI 1"
+    icon: mdi:video-input-hdmi
+    on_press:
+      - script.execute: {id: select_input, port: 1}
+  - platform: template
+    name: "TV HDMI 2"
+    icon: mdi:video-input-hdmi
+    on_press:
+      - script.execute: {id: select_input, port: 2}
+  - platform: template
+    name: "TV HDMI 3"
+    icon: mdi:video-input-hdmi
+    on_press:
+      - script.execute: {id: select_input, port: 3}
+  - platform: template
+    name: "TV HDMI 4"
+    icon: mdi:video-input-hdmi
+    on_press:
+      - script.execute: {id: select_input, port: 4}
+  - platform: restart
+    name: "Restart"
+
+text_sensor:
+  - platform: template
+    id: tv_source
+    name: "TV Source"
+    icon: mdi:television-box
+    update_interval: never
+
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
