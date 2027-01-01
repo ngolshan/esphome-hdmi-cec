@@ -73,7 +73,8 @@ hdmi_cec:
   address: ${cec_address}
   osd_name: "ESPHome CEC"
   # No physical_address: this board shares the audio system's HDMI port, and
-  # claiming the same port could confuse the TV's ARC handling.
+  # claiming the same port could confuse the TV's ARC handling. Set one only if
+  # the board should stand in for a device on another port that has no CEC.
   promiscuous_mode: true  # also see the traffic between the TV and the audio system
   on_message:
     # Someone asks this device for its power status: on.
@@ -110,12 +111,21 @@ hdmi_cec:
         - lambda: |-
             if (data.size() >= 5)
               id(show_source).execute(data[3] << 8 | data[4]);
+    # Set Stream Path. When it names this device's own port (only possible with
+    # a physical_address set), the TV is showing that input and asks the device
+    # there to announce itself, every 5 s until it does. Answer as a player
+    # would, with Active Source. Until then the TV does not count this device
+    # as the source and can refuse its standby (seen on a Samsung S95C).
     - opcode: 0x86
       source: 0x0
       then:
         - lambda: |-
-            if (data.size() >= 3)
-              id(show_source).execute(data[1] << 8 | data[2]);
+            if (data.size() < 3)
+              return;
+            const int address = data[1] << 8 | data[2];
+            if (address == id(cec).get_physical_address())
+              id(cec).send(0xF, {0x82, data[1], data[2]});
+            id(show_source).execute(address);
 
 script:
   # Wake the TV and tell it that the device on this HDMI port is now the source,

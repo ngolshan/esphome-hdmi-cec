@@ -13,7 +13,7 @@ In Home Assistant you get:
 
 All CEC traffic on the cable is written to the ESPHome log.
 
-Used with a Samsung S95C, on its ARC cable. Other TVs may respond differently.
+Used with a Samsung S95C, on its ARC cable. Other TVs may respond differently. The S95C can ignore **TV Power** off if its input was last changed some other way than with this board's buttons.
 
 To make a Bazzite PC and the TV turn each other on and off, see [bazzite-hdmi-cec](https://github.com/ngolshan/bazzite-hdmi-cec).
 
